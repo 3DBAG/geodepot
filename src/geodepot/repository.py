@@ -77,7 +77,16 @@ def format_indexdiffs(diff_all: list[IndexDiff], push: bool = True) -> str:
     sign_remote = "-" if push else "+"
 
     def l_casespec(cs):
-        return cs.casespec_self, cs.casespec_other, cs.status
+        def casespec_key(spec: CaseSpec | None):
+            if spec is None:
+                return ("", "")
+            return (spec.case_name or "", spec.data_name or "")
+
+        return (
+            casespec_key(cs.casespec_self),
+            casespec_key(cs.casespec_other),
+            cs.status,
+        )
 
     diff_all_sorted = sorted(diff_all, key=l_casespec)
     logger.debug(

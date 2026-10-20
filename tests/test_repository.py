@@ -1,5 +1,7 @@
 from copy import deepcopy
+from hashlib import sha256
 from pathlib import Path
+import tarfile
 
 import pytest
 
@@ -140,10 +142,23 @@ def test_directory_data_integrity_and_check(repo, tmp_path):
     repo.add("cityjson/payload", pathspec=str(payload), as_data=True)
     data = repo.get_data(CaseSpec("cityjson", "payload"))
     assert data.data_size == len(b"secondfirst")
-    assert len(data.sha256) == 64
+    assert (
+        data.sha256
+        == "a9eb74c427a2b8435e7e7f4074c88aea495a72c2015f2051ea3887dfe34b52a4"
+    )
     assert len(data.archive_sha256) == 64
     archive = repo.path_cases / "cityjson" / "payload.tar"
     assert archive.stat().st_size == data.archive_size
+    assert sha256(archive.read_bytes()).hexdigest() == data.archive_sha256
+    with tarfile.TarFile(archive) as tf:
+        top_level = {member.name.split("/", 1)[0] for member in tf.getmembers()}
+    assert top_level == {"payload"}
+
+    data_path = repo.get_data_path(CaseSpec("cityjson", "payload"))
+    assert data_path == repo.path_cases / "cityjson" / "payload"
+    assert (data_path / "b.txt").read_bytes() == b"second"
+    assert (data_path / "nested" / "a.txt").read_bytes() == b"first"
+
     repo.check()
 
 
