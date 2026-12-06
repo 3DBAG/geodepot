@@ -90,7 +90,7 @@ def geodepot_grp(ctx, verbose):
 @pass_context
 def add_cmd(ctx, casespec, path, data_license, description, data_format, as_data):
     repo = get_repository(ctx)
-    if path is not None:
+    if path:
         for p in path:
             repo.add(
                 casespec=casespec,

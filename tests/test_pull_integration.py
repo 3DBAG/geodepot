@@ -9,6 +9,7 @@ import pytest
 from click.testing import CliRunner
 
 from geodepot.cli import geodepot_grp
+from geodepot.config import Config, User
 from geodepot.data import Data
 
 
@@ -346,9 +347,8 @@ def _reset_server_repo(server_repo: Path) -> None:
     finally:
         client.close()
     (server_repo / "cases").mkdir(parents=True, exist_ok=True)
-    (server_repo / "index.geojson").write_text(
-        '{"type":"FeatureCollection","name":"index","crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::3857"}},"features":[]}'
-    )
+    _write_server_index(server_repo, [])
+    Config(remotes={}).write(server_repo / "config.json")
 
 
 def _index_feature(
@@ -460,19 +460,36 @@ def _seed_server_directory_archive(
     )
 
 
+def _init_ssh_working_copy(runner: CliRunner) -> None:
+    for args in (
+        ["init"],
+        ["remote", "add", "origin", REMOTE_URL],
+        ["pull", "-y", "origin"],
+    ):
+        result = runner.invoke(geodepot_grp, args, catch_exceptions=False)
+        assert result.exit_code == 0
+
+
+def _configure_local_user(repository: Path, user: User) -> None:
+    path = repository / ".geodepot" / "config.json"
+    config = Config.load(path)
+    config.user = user
+    config.write(path)
+
+
 # =============================================================================
 # Empty Remote Repository Tests
 # =============================================================================
 
 
 @pytest.mark.integration
-def test_init_from_empty_remote(tmp_path, monkeypatch, data_dir, mock_user_home):
+def test_init_from_empty_remote(
+    tmp_path, monkeypatch, data_dir, mock_user_home, caplog
+):
     """Initialize from empty remote repository."""
-    server_repo = data_dir / "integration" / "server_empty" / ".geodepot"
-    server_repo.mkdir(parents=True, exist_ok=True)
+    server_repo = data_dir / "integration" / "server" / ".geodepot"
     _reset_server_repo(server_repo)
 
-    REMOTE_URL = f"ssh://root@{REMOTE_HOST}:2222:/srv/geodepot_empty/.geodepot"
     monkeypatch.setattr(Path, "cwd", lambda: tmp_path)
     runner = CliRunner()
 
@@ -483,16 +500,15 @@ def test_init_from_empty_remote(tmp_path, monkeypatch, data_dir, mock_user_home)
     assert (tmp_path / ".geodepot" / "index.geojson").exists()
 
     result = runner.invoke(geodepot_grp, ["list"], catch_exceptions=False)
-    assert "Repository is empty" in result.output
+    assert "Repository is empty" in caplog.text
 
 
 @pytest.mark.integration
 def test_push_to_empty_remote(tmp_path, monkeypatch, data_dir, mock_user_home):
     """Push to empty remote repository."""
-    server_repo = data_dir / "integration" / "server_empty" / ".geodepot"
+    server_repo = data_dir / "integration" / "server" / ".geodepot"
     _reset_server_repo(server_repo)
 
-    REMOTE_URL = f"ssh://root@{REMOTE_HOST}:2222:/srv/geodepot_empty/.geodepot"
     monkeypatch.setattr(Path, "cwd", lambda: tmp_path)
     runner = CliRunner()
 
@@ -545,7 +561,6 @@ def test_pull_from_populated_remote(tmp_path, monkeypatch, data_dir, mock_user_h
         data_name="wippolder.las",
     )
 
-    REMOTE_URL = f"ssh://root@{REMOTE_HOST}:2222:/srv/geodepot/.geodepot"
     monkeypatch.setattr(Path, "cwd", lambda: tmp_path)
     runner = CliRunner()
 
@@ -585,16 +600,10 @@ def test_push_to_existing_remote_with_data(
         data_name="wippolder.gpkg",
     )
 
-    REMOTE_URL = f"ssh://root@{REMOTE_HOST}:2222:/srv/geodepot/.geodepot"
     monkeypatch.setattr(Path, "cwd", lambda: tmp_path)
     runner = CliRunner()
 
-    result = runner.invoke(geodepot_grp, ["init"], catch_exceptions=False)
-    assert result.exit_code == 0
-    result = runner.invoke(
-        geodepot_grp, ["remote", "add", "origin", REMOTE_URL], catch_exceptions=False
-    )
-    assert result.exit_code == 0
+    _init_ssh_working_copy(runner)
 
     # Add new data to a new case
     result = runner.invoke(
@@ -632,16 +641,10 @@ def test_push_to_existing_remote_with_data(
 
 
 @pytest.mark.integration
-def test_two_users_contributing_to_same_remote(
-    tmp_path, monkeypatch, data_dir, mock_user_home
-):
+def test_two_users_contributing_to_same_remote(tmp_path, monkeypatch, data_dir, caplog):
     """Simulate two users pushing to the same remote."""
-    import json as json_module
-
     server_repo = data_dir / "integration" / "server" / ".geodepot"
     _reset_server_repo(server_repo)
-
-    REMOTE_URL = f"ssh://root@{REMOTE_HOST}:2222:/srv/geodepot/.geodepot"
 
     # User 1: Create repo and push initial data
     user1_dir = tmp_path / "user1"
@@ -649,17 +652,13 @@ def test_two_users_contributing_to_same_remote(
     monkeypatch.setattr(Path, "cwd", lambda: user1_dir)
     runner = CliRunner()
 
-    # Configure user1
-    (user1_dir / ".geodepotconfig.json").write_text(
-        json_module.dumps({"user": {"name": "User One", "email": "user1@example.com"}})
-    )
-
     result = runner.invoke(geodepot_grp, ["init"], catch_exceptions=False)
     assert result.exit_code == 0
     result = runner.invoke(
         geodepot_grp, ["remote", "add", "origin", REMOTE_URL], catch_exceptions=False
     )
     assert result.exit_code == 0
+    _configure_local_user(user1_dir, User("User One", "user1@example.com"))
     result = runner.invoke(
         geodepot_grp,
         ["add", "case1", str(data_dir / "sources" / "wippolder" / "wippolder.gpkg")],
@@ -677,13 +676,8 @@ def test_two_users_contributing_to_same_remote(
     monkeypatch.setattr(Path, "cwd", lambda: user2_dir)
     runner2 = CliRunner()
 
-    # Configure user2
-    (user2_dir / ".geodepotconfig.json").write_text(
-        json_module.dumps({"user": {"name": "User Two", "email": "user2@example.com"}})
-    )
-
-    result = runner2.invoke(geodepot_grp, ["init", REMOTE_URL], catch_exceptions=False)
-    assert result.exit_code == 0
+    _init_ssh_working_copy(runner2)
+    _configure_local_user(user2_dir, User("User Two", "user2@example.com"))
     result = runner2.invoke(
         geodepot_grp,
         ["add", "case1", str(data_dir / "sources" / "wippolder" / "wippolder.las")],
@@ -701,7 +695,7 @@ def test_two_users_contributing_to_same_remote(
     monkeypatch.setattr(Path, "cwd", lambda: user1_dir)
     result = runner.invoke(geodepot_grp, ["fetch", "origin"], catch_exceptions=False)
     assert result.exit_code == 0
-    assert "User Two" in result.output  # Changed by other user
+    assert "User Two" in caplog.text
 
     result = runner.invoke(
         geodepot_grp, ["pull", "-y", "origin"], catch_exceptions=False
@@ -716,16 +710,10 @@ def test_two_users_contributing_to_same_remote(
 
 
 @pytest.mark.integration
-def test_conflict_detection_modified_same_data(
-    tmp_path, monkeypatch, data_dir, mock_user_home
-):
+def test_conflict_detection_modified_same_data(tmp_path, monkeypatch, data_dir, caplog):
     """Detect when two users modify the same data item."""
-    import json as json_module
-
     server_repo = data_dir / "integration" / "server" / ".geodepot"
     _reset_server_repo(server_repo)
-
-    REMOTE_URL = f"ssh://root@{REMOTE_HOST}:2222:/srv/geodepot/.geodepot"
 
     # User 1: Create and push
     user1_dir = tmp_path / "user1"
@@ -733,14 +721,11 @@ def test_conflict_detection_modified_same_data(
     monkeypatch.setattr(Path, "cwd", lambda: user1_dir)
     runner = CliRunner()
 
-    (user1_dir / ".geodepotconfig.json").write_text(
-        json_module.dumps({"user": {"name": "User One", "email": "user1@example.com"}})
-    )
-
     result = runner.invoke(geodepot_grp, ["init"], catch_exceptions=False)
     result = runner.invoke(
         geodepot_grp, ["remote", "add", "origin", REMOTE_URL], catch_exceptions=False
     )
+    _configure_local_user(user1_dir, User("User One", "user1@example.com"))
     result = runner.invoke(
         geodepot_grp,
         ["add", "shared", str(data_dir / "sources" / "wippolder" / "wippolder.gpkg")],
@@ -757,12 +742,8 @@ def test_conflict_detection_modified_same_data(
     monkeypatch.setattr(Path, "cwd", lambda: user2_dir)
     runner2 = CliRunner()
 
-    (user2_dir / ".geodepotconfig.json").write_text(
-        json_module.dumps({"user": {"name": "User Two", "email": "user2@example.com"}})
-    )
-
-    result = runner2.invoke(geodepot_grp, ["init", REMOTE_URL], catch_exceptions=False)
-    assert result.exit_code == 0
+    _init_ssh_working_copy(runner2)
+    _configure_local_user(user2_dir, User("User Two", "user2@example.com"))
 
     # User 2 modifies the description of the same data
     result = runner2.invoke(
@@ -782,18 +763,13 @@ def test_conflict_detection_modified_same_data(
     monkeypatch.setattr(Path, "cwd", lambda: user1_dir)
     result = runner.invoke(geodepot_grp, ["fetch", "origin"], catch_exceptions=False)
     assert result.exit_code == 0
-    assert "User Two" in result.output
-    assert "Modified by User 2" in result.output or "MODIFY" in result.output
+    assert "User Two" in caplog.text
+    assert "Modified by User 2" in caplog.text
 
 
 # =============================================================================
 # HTTP Remote Tests
 # =============================================================================
-
-
-HTTP_FIXTURE_URL = (
-    f"http://{REMOTE_HOST}:8080/geodepot-test-data/mock_project/.geodepot"
-)
 
 
 @pytest.mark.integration
@@ -814,8 +790,6 @@ def test_push_to_existing_remote_updates_data(
         data_name="wippolder.gpkg",
     )
 
-    REMOTE_URL = f"ssh://root@{REMOTE_HOST}:2222:/srv/geodepot/.geodepot"
-
     # User 1: Clone the remote
     user1_dir = tmp_path / "user1"
     user1_dir.mkdir()
@@ -826,8 +800,7 @@ def test_push_to_existing_remote_updates_data(
         json_module.dumps({"user": {"name": "User One", "email": "user1@example.com"}})
     )
 
-    result = runner.invoke(geodepot_grp, ["init", REMOTE_URL], catch_exceptions=False)
-    assert result.exit_code == 0
+    _init_ssh_working_copy(runner)
 
     # User 1 adds another data item to the same case
     result = runner.invoke(
@@ -880,30 +853,32 @@ def test_push_to_existing_remote_updates_data(
 
 
 @pytest.mark.integration
-def test_pull_from_http_remote(tmp_path, monkeypatch, mock_user_home):
-    """Test pull from HTTP remote (nginx server)."""
+def test_get_from_http_remote(tmp_path, monkeypatch, data_dir, mock_user_home):
+    """Retrieve and verify an archive on demand over HTTP."""
+    server_repo = data_dir / "integration" / "server" / ".geodepot"
+    _reset_server_repo(server_repo)
+    _seed_server_data_archive(
+        server_repo=server_repo,
+        source_data=data_dir / "sources" / "wippolder" / "wippolder.gpkg",
+        case_name="wippolder",
+        data_name="wippolder.gpkg",
+    )
     monkeypatch.setattr(Path, "cwd", lambda: tmp_path)
     runner = CliRunner()
 
-    result = runner.invoke(geodepot_grp, ["init"], catch_exceptions=False)
-    assert result.exit_code == 0
     result = runner.invoke(
-        geodepot_grp,
-        ["remote", "add", "http", HTTP_FIXTURE_URL],
-        catch_exceptions=False,
+        geodepot_grp, ["init", HTTP_REMOTE_URL], catch_exceptions=False
     )
     assert result.exit_code == 0
-
-    # Note: HTTP is read-only, so only pull should work
-    result = runner.invoke(geodepot_grp, ["fetch", "http"], catch_exceptions=False)
+    result = runner.invoke(
+        geodepot_grp, ["get", "wippolder/wippolder.gpkg"], catch_exceptions=False
+    )
     assert result.exit_code == 0
-
-    result = runner.invoke(geodepot_grp, ["pull", "-y", "http"], catch_exceptions=False)
-    assert result.exit_code == 0
-
-    # Verify data was pulled
-    result = runner.invoke(geodepot_grp, ["list"], catch_exceptions=False)
-    assert "wippolder" in result.output
+    downloaded = Path(result.output.strip())
+    assert (
+        downloaded.read_bytes()
+        == (data_dir / "sources" / "wippolder" / "wippolder.gpkg").read_bytes()
+    )
 
 
 # =============================================================================
@@ -934,13 +909,11 @@ def test_push_to_existing_remote_repo(tmp_path, monkeypatch, data_dir, mock_user
         data_name="wippolder.gpkg",
     )
 
-    REMOTE_URL = f"ssh://root@{REMOTE_HOST}:2222:/srv/geodepot/.geodepot"
     monkeypatch.setattr(Path, "cwd", lambda: tmp_path)
     runner = CliRunner()
 
     # Client initializes from the existing remote
-    result = runner.invoke(geodepot_grp, ["init", REMOTE_URL], catch_exceptions=False)
-    assert result.exit_code == 0
+    _init_ssh_working_copy(runner)
 
     # Verify the initial data is available locally
     result = runner.invoke(geodepot_grp, ["list"], catch_exceptions=False)
