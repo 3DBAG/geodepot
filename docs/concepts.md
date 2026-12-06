@@ -38,10 +38,39 @@ The repository is itself is stored in a `.geodepot` directory, which is normally
 
 If you are using Git, or any other version control system, don't forget to exclude the `.geodepot` directory.
 
+### Published corpus snapshots
+
+For publishing an immutable corpus snapshot, the same repository structure is embedded under a release root, without the local configuration file:
+
+```text
+<release-root>/
+├── release.json
+├── cityjson-corpus.lock
+└── .geodepot/
+    ├── index.geojson
+    └── cases/<case-id>/payload.tar
+```
+
+The `cityjson-corpus.lock` file contains the SHA-256 digest of `.geodepot/index.geojson`, which pins the integrity metadata of the release.
+The corpus-owned `release.json` describes the corpus identity, suites, licensing, and provenance.
+Consumers retrieve the data with the `geodepot-get` executable from `geodepot-api`.
+
 ## Index
 
 The *repository* organises the *cases* with its *index*.
 The *index* stores the overview of all *cases* in the repository.
+The index is stored in the `index.geojson` file in the `.geodepot` directory.
+
+For each data item, the index records the format, the license, the description, the user that made the last change, the extent, and the following SHA-256 integrity fields:
+
+- `data_sha256` and `data_size`, the SHA-256 digest and the size in bytes of the data item itself,
+- `archive_sha256` and `archive_size`, the SHA-256 digest and the size in bytes of the archive in which the data item is stored (`cases/<case-name>/<data-name>.tar`).
+
+For a single file, the digest is computed over its raw bytes.
+For a directory, the digest is computed over the files in the directory, sorted by their UTF-8 relative POSIX paths.
+Each file contributes its relative path, prefixed with the path length as an 8-byte big-endian integer, followed by the file size as an 8-byte big-endian integer and the file bytes.
+
+The `geodepot check` command verifies the integrity of the repository by recomputing these digests for every data item and its archive.
 
 ## Case
 
@@ -83,7 +112,7 @@ After a while, _UserA_ decides to push her changes and Geodepot reports that the
 
 - _description_, because _UserB_ changed it,
 - _extent_, because _UserB_ pushed a version which still contained the objects that _UserA_ removed,
-- _sha1_, because the file itself has changed
+- _sha256_, because the file itself has changed
 - _changed_by_ shows _UserB_, because he made the last change on the version that is on the _Server_.
 
 At this point, _UserA_ and _UserB_ need to agree on a common version for `wippolder/wippolder.gpkg`, push it to the _Server_ and update their local versions with it.

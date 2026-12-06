@@ -4,7 +4,7 @@ requires = ["hatchling"]
 
 [project]
 name = "geodepot"
-version = "1.1.0"
+version = "2.0.0"
 authors = [
     {name = "Balázs Dukai", email = "balazs.dukai@3dgi.nl"},
     {name = "Ravi Peters", email = "ravi.peters@3dgi.nl"}
@@ -51,7 +51,7 @@ markers = [
 src = ["src", "tests"]
 
 [tool.bumpver]
-current_version = "1.1.0"
+current_version = "2.0.0"
 version_pattern = "MAJOR.MINOR.PATCH"
 commit_message = "bump version {old_version} -> {new_version}"
 tag_message = "{new_version}"
@@ -89,14 +89,14 @@ geodepot = { path = "." }
 
 [tool.pixi.package]
 name = "geodepot"
-version = "1.1.0"
+version = "2.0.0"
 
 [tool.pixi.package.build]
 backend = { name = "pixi-build-python", version = "*", channels = ["https://prefix.dev/pixi-build-backends", "conda-forge"] }
 
 [tool.pixi.package.build.config]
-# Allow Pixi to map PyPI dependencies to Conda packages automatically
-ignore-pypi-mapping = false
+# Conda dependencies are declared explicitly below.
+ignore-pypi-mapping = true
 
 [tool.pixi.package.build-dependencies]
 python = "3.12.*"
