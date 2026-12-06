@@ -90,7 +90,7 @@ def geodepot_grp(ctx, verbose):
 @pass_context
 def add_cmd(ctx, casespec, path, data_license, description, data_format, as_data):
     repo = get_repository(ctx)
-    if path is not None:
+    if path:
         for p in path:
             repo.add(
                 casespec=casespec,
@@ -186,6 +186,17 @@ def get_cmd(ctx, casespec):
     cs = CaseSpec.from_str(casespec)
     data_path = repo.get_data_path(cs)
     print(data_path)
+
+
+@command(name="check", help="Verify indexed content and archive integrity.")
+@pass_context
+def check_cmd(ctx):
+    repo = get_repository(ctx)
+    try:
+        repo.check()
+    except GeodepotInvalidRepository as error:
+        ctx.obj["logger"].error(str(error))
+        ctx.exit(1)
 
 
 @command(
@@ -357,6 +368,7 @@ geodepot_grp.add_command(add_cmd)
 geodepot_grp.add_command(config_grp)
 geodepot_grp.add_command(fetch_cmd)
 geodepot_grp.add_command(get_cmd)
+geodepot_grp.add_command(check_cmd)
 geodepot_grp.add_command(init_cmd)
 geodepot_grp.add_command(list_cmd)
 geodepot_grp.add_command(pull_cmd)

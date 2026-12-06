@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-06
+
+- Replaced SHA-1 index metadata with SHA-256 digests and sizes for data and archives. Rebuild legacy indexes before using them with this release.
+- Added end-to-end coverage for directory payloads across SSH and HTTP.
+- Installed the Geodepot package into portable bundles so the launchers can run from a fresh checkout or installation directory.
+
 ## [1.1.0] - 2026-06-02
 
 - Enforced the canonical per-data archive layout (`.geodepot/cases/<case>/<data>.tar`) across sync, `get`, and integration tests, and removed the old whole-case archive fallback.

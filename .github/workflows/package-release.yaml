@@ -105,9 +105,21 @@ jobs:
           python packaging/ci/remove_path_leaking_bin_wrappers.py dist/geodepot/env "$GITHUB_WORKSPACE"
           # Fix library rpaths to point to bundle's own libraries
           if [ "${{ runner.os }}" = "Linux" ]; then
-            find dist/geodepot/env/lib -name '*.so*' -type f | while read -r lib; do
-              patchelf --set-rpath '$ORIGIN' "$lib" 2>/dev/null || true
-            done
+            while IFS= read -r -d '' lib; do
+              if ! needed="$(patchelf --print-needed "$lib" 2>/dev/null)"; then
+                continue
+              fi
+              while IFS= read -r dep; do
+                if [[ "$dep" == "$PIXI_ENV"/lib/* ]]; then
+                  name="${dep##*/}"
+                  test -f "dist/geodepot/env/lib/$name"
+                  patchelf --replace-needed "$dep" "$name" "$lib"
+                fi
+              done <<< "$needed"
+              if [[ "${lib%/*}" == dist/geodepot/env/lib ]]; then
+                patchelf --set-rpath '$ORIGIN' "$lib"
+              fi
+            done < <(find dist/geodepot/env/lib -name '*.so*' -type f -print0)
           elif [ "${{ runner.os }}" = "macOS" ]; then
             # On macOS, fix @rpath for dylibs
             find dist/geodepot/env/lib -name '*.dylib' -type f | while read -r lib; do
@@ -164,6 +176,19 @@ jobs:
             'dist\geodepot\env\Library\bin\libiomp5md.dll'
           ) -Force -ErrorAction SilentlyContinue
 
+      - name: Install Geodepot into the portable environment
+        shell: bash
+        run: |
+          pixi exec --spec uv -- uv build --no-sources --wheel --out-dir dist/wheels
+          site_packages="$(python -c 'from pathlib import Path; import sys, sysconfig; print(Path(sysconfig.get_path("purelib")).relative_to(sys.prefix).as_posix())')"
+          target="dist/geodepot/env/${site_packages}"
+          pixi exec --spec uv -- uv pip install --no-deps --reinstall \
+            --target "$target" dist/wheels/geodepot-*.whl
+          rm -f "$target/_editable_impl_geodepot.pth"
+          rm -f "$target"/geodepot-*.dist-info/direct_url.json
+          rm -f "$target/bin/geodepot" "$target/bin/geodepot.exe" "$target/Scripts/geodepot.exe"
+          rm -rf dist/wheels
+
       - if: runner.os == 'Linux'
         name: Add installer scripts to dist
         run: |
@@ -192,6 +217,10 @@ jobs:
           cd smoke/repo
           env -u CONDA_PREFIX -u CONDA_DEFAULT_ENV -u PYTHONPATH -u PROJ_LIB -u PROJ_DATA -u GDAL_DATA "${GITHUB_WORKSPACE}/smoke/relocated/geodepot/geodepot" init
           env -u CONDA_PREFIX -u CONDA_DEFAULT_ENV -u PYTHONPATH -u PROJ_LIB -u PROJ_DATA -u GDAL_DATA "${GITHUB_WORKSPACE}/smoke/relocated/geodepot/geodepot" add wippolder "${GITHUB_WORKSPACE}/tests/data/sources/wippolder/wippolder.gpkg"
+          mkdir payload
+          printf 'directory payload\n' > payload/sample.txt
+          "${GITHUB_WORKSPACE}/smoke/relocated/geodepot/geodepot" add corpus/payload --as-data payload
+          "${GITHUB_WORKSPACE}/smoke/relocated/geodepot/geodepot" check
 
       - if: runner.os == 'Windows'
         name: Smoke test bundle Windows
@@ -243,6 +272,7 @@ jobs:
           retention-days: 7
 
       - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -74,12 +74,14 @@ A description to add to the case or data.
 `--format=<format>`:
 A format to force on the data in case it cannot be inferred automatically, or the inferred format is not correct.
 If the a whole directory is added as a single data entry with `--as-data`, the automatic format inference doesn't work, and it may be necessary to force a format.
-Note that when the format is forced, the bounding box calculation and hashing does not work.
+Note that when the format is forced, the driver cannot be determined and the bounding box cannot be computed.
+The SHA-256 content digest and the data size are computed as usual.
 
 `--as-data`:
 Add a whole directory as a single data entry.
 The default behaviour is to add each file in the directory as a separate data entry.
-If `--as-data` is set, the bounding box and file hash cannot be computed for the data.
+If `--as-data` is set, the bounding box cannot be computed for the data.
+The contents of the directory are hashed with the corpus SHA-256 digest, see the Concepts documentation.
 
 **Examples**
 
@@ -101,6 +103,26 @@ Update the description of a case (`case-name`)
 ```shell
 geodepot add --description "new description of the case" case-name
 ```
+
+## check
+
+**Synopsis**
+
+```shell
+geodepot check
+```
+
+**Description**
+
+Verify the integrity of the local repository.
+For each data item in the index, the command verifies that,
+
+- the archive (`cases/<case-name>/<data-name>.tar`) exists,
+- the SHA-256 digest and size of the archive match the `archive_sha256` and `archive_size` fields in the index,
+- the archive contains a single top-level entry with the name of the data item,
+- the SHA-256 digest and size of the extracted content match the `data_sha256` and `data_size` fields in the index.
+
+The command exits with an error if any of these checks fail.
 
 ## fetch
 
